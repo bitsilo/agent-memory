@@ -7,6 +7,7 @@ decides update versus replacement (ADR-009), and reprojects. Nothing here delete
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import hashlib
 import os
 import pathlib
@@ -207,6 +208,7 @@ class Store:
             name=str(spec["name"]) if spec.get("name") else None,
             create_group=bool(spec.get("create_group")),
             fallback=str(spec.get("abstract") or "") or None,
+            zone=self.clock.zone,
         )
         supersedes = str(spec.get("supersedes") or "") or None
         derived_name = not spec.get("name")
@@ -263,7 +265,7 @@ class Store:
         if existing is not None and supersedes is None:
             self._enforce_update_only(existing, candidate)
         record_module.validate(candidate, self.config, schema)
-        record_module.canonicalise_dates(candidate)
+        record_module.canonicalise_dates(candidate, self.clock.zone)
         self._validate_links(candidate, existing, replace_links=spec.get("links") is not None)
         predecessor = self._predecessor(candidate, supersedes)
 
@@ -276,7 +278,9 @@ class Store:
                 candidate.provenance.append(pointer)
         self._reject_facts_dated_after_their_evidence(candidate)
         if predecessor is not None and predecessor.path is not None:
-            record_module.invalidate(predecessor, candidate.valid_from or now, candidate.name)
+            record_module.invalidate(
+                predecessor, candidate.valid_from or now, candidate.name, self.clock.zone
+            )
             predecessor.updated = now
             record_module.validate(predecessor, self.config, self.schemas.get(predecessor.type))
         return _Prepared(candidate, target, moved_from, predecessor)
@@ -413,7 +417,9 @@ class Store:
                         [FieldError("supersede_with", "successor must be active")]
                     )
                 self._require_source_hash(successor, expected_successor_hash)
-                record_module.invalidate(current, successor.valid_from or now, supersede_with)
+                record_module.invalidate(
+                    current, successor.valid_from or now, supersede_with, self.clock.zone
+                )
             if abstract is not None:
                 current.abstract = abstract.strip()
             if body is not None:
@@ -437,7 +443,7 @@ class Store:
             if not current.is_active():
                 return current
             now = self.clock.timestamp()
-            record_module.invalidate(current, now)
+            record_module.invalidate(current, now, zone=self.clock.zone)
             current.updated = now
             return self._write_locked(current)
 
@@ -475,7 +481,7 @@ class Store:
             fresh = self.find(keeper.name)
             if fresh is None or not fresh.is_active():
                 return None
-            record_module.invalidate(duplicate, at, keeper.name)
+            record_module.invalidate(duplicate, at, keeper.name, self.clock.zone)
             return self._write_locked(duplicate)
 
     def merge(
@@ -530,7 +536,7 @@ class Store:
                 for source in active:
                     assert source.path is not None
                     snapshots.setdefault(source.path, source.path.read_bytes())
-                    record_module.invalidate(source, now, merged.name)
+                    record_module.invalidate(source, now, merged.name, self.clock.zone)
                     source.updated = self.clock.timestamp()
                     record_module.validate(source, self.config, self.schemas.get(source.type))
                     self._replace_file(source.path, source.to_text().encode("utf-8"))
@@ -586,6 +592,7 @@ class Store:
                 now=now,
                 name=current.name,
                 create_group=True,
+                zone=self.clock.zone,
             )
             candidate = dataclasses.replace(
                 current,
@@ -652,7 +659,7 @@ class Store:
         if record.path is None or self.layout.type_of(record.path) != record.type:
             raise ValidationError([FieldError("path", "memory must belong to this store")])
         record_module.validate(record, self.config, self.schemas.get(record.type))
-        record_module.canonicalise_dates(record)
+        record_module.canonicalise_dates(record, self.clock.zone)
         self._validate_links(record, self.find(record.name), replace_links=replace_links)
 
     def _validate_links(
@@ -695,7 +702,7 @@ class Store:
             text = "\n".join(headings)
         else:
             text = current.body
-        stamp = self.clock.now().isoformat()
+        stamp = timestamp.render(self.clock.now(), dt.UTC)
         self._log_access([AccessEntry(stamp, name, "", KIND_READ, self.agent)])
         observation.emit("read_return", name=name, level=level, text=text, outline=headings)
         return ReadResult(record=current, level=level, text=text, outline=headings)

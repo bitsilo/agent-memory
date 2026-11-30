@@ -439,7 +439,7 @@ class Manage:
             parameters: tuple[object, ...] = (KIND_READ,)
             if since is not None:
                 query += " AND at > ?"
-                parameters += (since.isoformat(),)
+                parameters += (timestamp.render(since, dt.UTC),)
             reads = {
                 str(row["name"]): int(row["hits"])
                 for row in connection.execute(query + " GROUP BY name", parameters)
@@ -449,7 +449,10 @@ class Manage:
     def _normalise_dates(self, records: list[MemoryRecord]) -> list[Action]:
         actions: list[Action] = []
         for record in records:
-            wanted = {field: _as_instant(getattr(record, field)) for field in DATE_FIELDS}
+            wanted = {
+                field: _as_instant(getattr(record, field), self._clock.zone)
+                for field in DATE_FIELDS
+            }
             changed = {
                 field: value
                 for field, value in wanted.items()
@@ -934,11 +937,11 @@ def _group_key(group: str) -> str:
     return key[: -len(_PLURAL)] if key.endswith(_PLURAL) and len(key) > len(_PLURAL) else key
 
 
-def _as_instant(value: str | None) -> str:
+def _as_instant(value: str | None, zone: dt.tzinfo | None = None) -> str:
     if not value:
         return ""
     try:
-        return timestamp.canonical(value)
+        return timestamp.canonical(value, zone)
     except ValueError:
         return ""
 

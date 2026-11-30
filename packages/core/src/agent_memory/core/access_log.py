@@ -40,7 +40,7 @@ class AccessLog:
         else:
             rows = self._connection.execute(
                 "SELECT name, COUNT(*) AS hits FROM access_log WHERE at >= ? GROUP BY name",
-                (since.isoformat(),),
+                (since.astimezone(dt.UTC).isoformat(),),
             ).fetchall()
         return {row["name"]: int(row["hits"]) for row in rows}
 

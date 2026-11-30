@@ -2,7 +2,9 @@ import datetime as dt
 
 import pytest
 from agent_memory.core import timestamp
+from agent_memory.core.access_log import AccessLog
 from agent_memory.core.clock import FrozenClock
+from agent_memory.core.database import Database
 from agent_memory.core.errors import ValidationError
 from agent_memory.core.manage import ACTION_DATE_NORMALISED, Manage
 from agent_memory.core.recall import Recall
@@ -11,25 +13,35 @@ from agent_memory.core.store import Store
 
 TOKYO = dt.timezone(dt.timedelta(hours=9))
 DENVER = dt.timezone(dt.timedelta(hours=-7))
+SHANGHAI = dt.timezone(dt.timedelta(hours=8))
 
 
-def test_render_and_parse_round_trip_to_the_same_instant_in_utc():
+def test_render_round_trips_the_same_instant_in_the_offset_it_carries():
     moment = dt.datetime(2026, 1, 15, 17, 0, 42, 123456, tzinfo=TOKYO)
     text = timestamp.render(moment)
-    assert text.endswith(timestamp.UTC_SUFFIX)
+    assert text.endswith("+09:00")
     assert timestamp.parse(text) == moment.replace(microsecond=0)
-    assert timestamp.parse(text).tzinfo == dt.UTC
 
 
-def test_the_same_instant_renders_identically_from_any_offset():
+def test_each_offset_keeps_its_own_spelling_of_one_instant():
     instant = dt.datetime(2026, 1, 15, 8, 0, tzinfo=dt.UTC)
-    assert timestamp.render(instant.astimezone(TOKYO)) == timestamp.render(
-        instant.astimezone(DENVER)
+    tokyo = timestamp.render(instant.astimezone(TOKYO))
+    denver = timestamp.render(instant.astimezone(DENVER))
+    assert tokyo.endswith("+09:00")
+    assert denver.endswith("-07:00")
+    assert timestamp.parse(tokyo) == timestamp.parse(denver)
+
+
+def test_an_instant_in_the_utc_offset_still_spells_the_zulu_suffix():
+    assert timestamp.render(dt.datetime(2026, 1, 15, 9, 0, tzinfo=dt.UTC)).endswith(
+        timestamp.UTC_SUFFIX
     )
 
 
-def test_a_calendar_day_parses_as_utc_midnight():
-    assert timestamp.parse("2026-01-15") == dt.datetime(2026, 1, 15, tzinfo=dt.UTC)
+def test_a_calendar_day_parses_as_midnight_in_the_target_zone():
+    assert timestamp.parse("2026-01-15", zone=SHANGHAI) == dt.datetime(
+        2026, 1, 15, tzinfo=SHANGHAI
+    )
 
 
 @pytest.mark.parametrize(
@@ -54,28 +66,52 @@ def test_rendering_a_naive_datetime_is_refused():
         timestamp.render(dt.datetime(2026, 1, 15, 9, 0))
 
 
-def test_a_store_writes_the_same_utc_instant_whatever_offset_its_clock_reports(tmp_path, config):
+def test_the_access_log_keeps_utc_so_usage_ordering_survives_a_zone_change(tmp_path, config):
+    clock = FrozenClock(dt.datetime(2026, 1, 15, 17, tzinfo=SHANGHAI))
+    store = Store(tmp_path / "store", config=config, clock=clock, agent="test-agent")
+    store.init()
+    store.record(abstract="Tea is served at five", type="fact", name="tea")
+    Recall(store).recall("tea served")
+    store.read("tea")
+    with Database(store.layout).connect() as connection:
+        entries = AccessLog(connection).entries()
+    assert entries
+    assert all(str(entry["at"]).endswith(timestamp.UTC_SUFFIX) for entry in entries)
+
+
+def test_a_store_writes_frontmatter_in_the_zone_its_clock_reports(tmp_path, config):
     local = dt.datetime(2026, 1, 15, 17, 0, tzinfo=TOKYO)
     store = Store(tmp_path / "store", config=config, clock=FrozenClock(local), agent="test-agent")
     store.init()
     written = store.record(abstract="Tea is served at five", type="fact", name="tea")
     assert written.created == written.updated == written.valid_from
-    assert written.updated.endswith(timestamp.UTC_SUFFIX)
+    assert written.updated.endswith("+09:00")
     assert dt.datetime.fromisoformat(written.updated) == local
     on_disk = MemoryRecord.from_text(written.path.read_text(encoding="utf-8"), written.path)
     assert on_disk.updated == written.updated
 
 
-def test_a_calendar_day_valid_from_is_accepted_and_stored_as_utc_midnight(store):
+def test_a_canonical_rewrite_localizes_a_utc_instant_into_the_target_zone():
+    given = "2026-01-15T09:00:00Z"
+    localized = timestamp.canonical(given, zone=SHANGHAI)
+    assert localized.endswith("+08:00")
+    assert timestamp.parse(localized) == timestamp.parse(given)
+
+
+def test_a_calendar_day_valid_from_is_midnight_in_the_clock_zone(tmp_path, config):
+    clock = FrozenClock(dt.datetime(2026, 1, 15, 9, 0, tzinfo=dt.UTC), zone=SHANGHAI)
+    store = Store(tmp_path / "store", config=config, clock=clock, agent="test-agent")
+    store.init()
     written = store.record(
         abstract="Worn the sneakers four times",
         type="fact",
         name="sneakers-four",
         valid_from="2023-05-30",
     )
-    assert dt.datetime.fromisoformat(written.valid_from) == dt.datetime(2023, 5, 30, tzinfo=dt.UTC)
-    on_disk = MemoryRecord.from_text(written.path.read_text(encoding="utf-8"), written.path)
-    assert on_disk.valid_from == written.valid_from
+    assert written.valid_from.endswith("+08:00")
+    assert dt.datetime.fromisoformat(written.valid_from) == dt.datetime(
+        2023, 5, 30, tzinfo=SHANGHAI
+    )
 
 
 def test_a_foreign_offset_valid_from_is_stored_in_utc(store):
@@ -122,7 +158,7 @@ def test_a_legacy_file_on_disk_is_still_indexed_and_upgraded_when_next_written(s
     assert corrected.created.endswith(timestamp.UTC_SUFFIX)
 
 
-def test_manage_upgrades_calendar_days_and_foreign_offsets_to_utc_instants(seeded):
+def test_manage_upgrades_calendar_days_and_foreign_offsets_to_the_store_zone(seeded):
     target = seeded.find("file-truth-invariant")
     foreign = "2026-01-15T17:30:00+08:00"
     target.created = "2026-01-10"
@@ -139,6 +175,32 @@ def test_manage_upgrades_calendar_days_and_foreign_offsets_to_utc_instants(seede
     assert after.updated.endswith(timestamp.UTC_SUFFIX)
     assert any(
         action.kind == ACTION_DATE_NORMALISED and action.target == target.name
+        for action in report.actions
+    )
+
+
+def test_manage_localizes_utc_dates_into_the_zone_of_its_store(tmp_path, config):
+    utc = Store(
+        tmp_path / "store",
+        config=config,
+        clock=FrozenClock(dt.datetime(2026, 1, 15, 9, tzinfo=dt.UTC)),
+    )
+    utc.init()
+    written = utc.record(abstract="Tea is served at five", type="fact", name="tea")
+    assert written.created.endswith(timestamp.UTC_SUFFIX)
+
+    shanghai = Store(
+        utc.root,
+        config=config,
+        clock=FrozenClock(dt.datetime(2026, 1, 15, 17, tzinfo=SHANGHAI)),
+    )
+    report = Manage(shanghai).sleep()
+
+    after = shanghai.find("tea")
+    assert after.created.endswith("+08:00")
+    assert dt.datetime.fromisoformat(after.created) == dt.datetime.fromisoformat(written.created)
+    assert any(
+        action.kind == ACTION_DATE_NORMALISED and action.target == "tea"
         for action in report.actions
     )
 

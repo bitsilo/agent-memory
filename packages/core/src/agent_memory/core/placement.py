@@ -8,6 +8,7 @@ describing the same thing land in the same place (ADR-008).
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import hashlib
 import pathlib
 
@@ -41,13 +42,19 @@ class Placement:
     fields: dict[str, str]
 
 
-def system_default(field: str, config: Config, valid_from: str | None, now: str) -> str | None:
+def system_default(
+    field: str,
+    config: Config,
+    valid_from: str | None,
+    now: str,
+    zone: dt.tzinfo | None = None,
+) -> str | None:
     if field == FIELD_PROJECT:
         return config.storage.default_project
     if field == FIELD_USER:
         return config.storage.default_user
     if field == FIELD_DATE:
-        return timestamp.parse(valid_from or now).strftime(DATE_GROUP_FORMAT)
+        return timestamp.parse(valid_from or now, zone).strftime(DATE_GROUP_FORMAT)
     return None
 
 
@@ -73,6 +80,7 @@ def resolve(
     name: str | None = None,
     create_group: bool = False,
     fallback: str | None = None,
+    zone: dt.tzinfo | None = None,
 ) -> Placement:
     errors: list[FieldError] = []
     settled: dict[str, str] = {
@@ -83,7 +91,7 @@ def resolve(
             continue
         source = source_of(field, config)
         if source == SOURCE_SYSTEM:
-            default = system_default(field, config, valid_from, now)
+            default = system_default(field, config, valid_from, now, zone)
             if default:
                 settled[field] = default
                 continue

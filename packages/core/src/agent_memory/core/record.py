@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import hashlib
 import pathlib
 
@@ -184,18 +185,23 @@ def validate(record: MemoryRecord, config: Config, schema: MemorySchema | None =
         raise ValidationError(errors)
 
 
-def canonicalise_dates(record: MemoryRecord) -> None:
+def canonicalise_dates(record: MemoryRecord, zone: dt.tzinfo | None = None) -> None:
     for field in DATE_FIELDS:
         value = getattr(record, field)
         if value:
-            setattr(record, field, timestamp.canonical(str(value)))
+            setattr(record, field, timestamp.canonical(str(value), zone))
 
 
-def invalidate(record: MemoryRecord, at: str, successor: str | None = None) -> None:
+def invalidate(
+    record: MemoryRecord,
+    at: str,
+    successor: str | None = None,
+    zone: dt.tzinfo | None = None,
+) -> None:
     """The only way a record leaves the active set: replaced, or deleted."""
     start = timestamp.parse(record.valid_from or record.created)
     end = timestamp.parse(at)
-    record.invalid_at = timestamp.canonical(max(start, end).isoformat())
+    record.invalid_at = timestamp.canonical(max(start, end).isoformat(), zone)
     record.superseded_by = successor
 
 
