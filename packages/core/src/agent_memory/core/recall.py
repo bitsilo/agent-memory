@@ -114,7 +114,7 @@ class Recall:
             hits = hits[:limit]
             if not log:
                 return hits
-            recalled_at = self._store.clock.now().isoformat()
+            recalled_at = timestamp.render(self._store.clock.now(), dt.UTC)
             AccessLog(connection).append(
                 [
                     AccessEntry(

@@ -1,5 +1,7 @@
 # Design
 
+- [Time semantics](time-semantics.md) defines how one aware instant is compared and why files
+  spell it in the writing host's local offset.
 - [Batch write boundaries](batch-write-boundaries.md) defines per-item rejection and
   recovery after a batch write or projection failure.
 - [Write negotiation](write-negotiation.md) defines the Write toolkit, its two transports, and

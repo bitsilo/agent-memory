@@ -97,7 +97,9 @@ One memory is one file. `valid_from` and optional `invalid_at` define its validi
 replaced and deleted files stay in the store for `recall --as-of` and trace. Current recall,
 MEMORY.md, BM25, and Vector use files without `invalid_at`. Frontmatter carries the stable
 name, a one-sentence abstract, the type and its schema fields, timestamps, links, weight,
-and provenance; the body is free markdown. Existing files with `status` load without a reset.
+and provenance; the body is free markdown. Timestamps are zone-aware instants rendered in the
+local offset of the host that wrote them (UTC keeps `Z`); every comparison uses the instant,
+never the spelling. Existing files with `status` load without a reset.
 
 Explicit links must name distinct active memories in the same store. `correct --link`
 replaces the full list; `correct --clear-links` removes every link. MCP `memory_correct`

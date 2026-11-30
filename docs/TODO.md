@@ -63,6 +63,12 @@
 - Verify the Codex lifecycle hooks end to end, including the one-time hook trust review; the
   Codex Write executor is verified live, the hooks by unit tests only.
 
+## Time follow-ups
+
+- Decide whether a store owned by hosts in different time zones pins one display offset; canonical
+  rewrites currently localize date spellings to the owning host's zone, so a file written under a
+  different offset shows a date-only diff when ownership moves.
+
 ## Muse Code follow-ups
 
 - Muse Code 1.4.9 passed the OpenRouter/pproxy native Write matrix on 2026-10-16: New,
